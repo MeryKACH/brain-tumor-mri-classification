@@ -1,0 +1,327 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,graphicx,booktabs,tabularx,tikz,url,cite,placeins}
+\usepackage[hidelinks]{hyperref}
+\usetikzlibrary{arrows.meta,positioning}
+% A figure is shown if the PNG is uploaded, otherwise a placeholder box appears
+\newcommand{\maybefig}[2]{\IfFileExists{#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox[c][2.5cm][c]{0.9\linewidth}{\centering Missing figure: \texttt{\detokenize{#1}}}}}}
+
+\title{Multi-Class Brain Tumor Classification in MRI Using Deep Transfer Learning: Feature Extraction, Partial and Full Fine-Tuning}
+\author{\IEEEauthorblockN{Meryem Kachani, Khadija Elbiari, Sanae El Allaoui}
+\IEEEauthorblockA{Master ISI, Department of Computer Science, Faculty of Sciences Semlalia\\
+Cadi Ayyad University, Marrakech, Morocco\\
+Supervisor: Prof. Mustapha Aatila}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This paper compares deep transfer learning strategies for classifying brain MRI images into four classes: glioma, meningioma, pituitary tumor and no tumor. MobileNetV3, ResNet50, EfficientNetV2 and CoAtNet-1, pre-trained on ImageNet, were evaluated with feature extraction, partial fine-tuning and full fine-tuning under a common protocol, and compared with a CNN trained from scratch. On 1,600 test images, CoAtNet-1 with full fine-tuning obtained the best results (accuracy 94.19\%, macro F1-score 94.04\%, AUC 0.9898), against 77.56\% accuracy for the scratch CNN. Five-fold cross-validation of CoAtNet-1 on the training pool gave $98.38\pm0.76$\% accuracy. All models were very sensitive to additive Gaussian noise.
+\end{abstract}
+\begin{IEEEkeywords}
+brain tumor, MRI, deep learning, transfer learning, fine-tuning, Grad-CAM
+\end{IEEEkeywords}
+\noindent\textbf{Code:} \url{https://github.com/MeryKACH/brain-tumor-mri-classification}
+
+\section{Introduction}
+\subsection{Context}
+Tumors of the central nervous system are a heterogeneous group of diseases whose classification guides prognosis and treatment \cite{louis}, and they contribute to the global cancer burden \cite{sung}. Magnetic resonance imaging (MRI) is the reference non-invasive modality for their assessment in neuro-oncology \cite{ellingson}. A timely and accurate diagnosis is needed to choose the appropriate treatment, and deep learning has become a major tool for medical image analysis \cite{litjens}.
+
+\subsection{Problem Statement}
+The growing number of images per examination increases radiologists' workload \cite{mcdonald}, and interpretation errors and variability remain a concern \cite{bruno}. Brain tumors in MRI show unclear boundaries and large variation in shape, size and intensity \cite{menze}. Expert-annotated medical datasets are limited, whereas convolutional neural networks (CNNs) usually need large amounts of data \cite{litjens}. Transfer learning from ImageNet \cite{imagenet} addresses this by reusing learned representations \cite{pan,tajbakhsh}. Our research question is: can transfer learning improve brain tumor classification compared with training from scratch?
+
+\subsection{Contributions}
+\begin{itemize}
+\item A comparison of four pre-trained architectures and a CNN trained from scratch.
+\item A study of three transfer learning strategies.
+\item An analysis of accuracy, model size and training time.
+\item A robustness test on perturbed images and a five-fold cross-validation.
+\item A visual inspection of predictions with Grad-CAM \cite{gradcam}.
+\end{itemize}
+Section~II reviews related work, Section~III describes the method, Section~IV presents the results, Section~V addresses interpretability, Section~VI discusses the findings and Section~VII concludes.
+
+\section{Related Work}
+\subsection{Brain Tumor Detection}
+Classical image processing methods rely on thresholding, region growing or clustering to locate tumors \cite{gordillo}. Classical machine learning combines handcrafted features with classifiers such as support vector machines \cite{cheng}. Deep learning learns features directly from images \cite{litjens}.
+
+\subsection{Recent Works}
+Table~\ref{tab:sota} summarizes representative studies. Their datasets and protocols differ from ours, so accuracies are not directly comparable.
+\begin{table*}[t]
+\caption{Representative related works}\label{tab:sota}
+\centering
+\begin{tabular}{llllll}
+\toprule
+Reference & Year & Dataset & Model & Accuracy & Limitation\\
+\midrule
+Cheng et al. \cite{cheng} & 2015 & Figshare, 3 classes & Handcrafted features + SVM & 91.28\% & Needs tumor region\\
+Deepak and Ameer \cite{deepak} & 2019 & Figshare, 3 classes & GoogLeNet features + SVM & 98\% & No healthy class\\
+Swati et al. \cite{swati} & 2019 & Figshare, 3 classes & Fine-tuned VGG19 & 94.82\% & Single backbone family\\
+Badza and Barjaktarovic \cite{badza} & 2020 & Figshare, 3 classes & Custom CNN & 96.56\% & No transfer learning\\
+Rehman et al. \cite{rehman} & 2020 & Figshare, 3 classes & Fine-tuned VGG16 & 98.69\% & No healthy class\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Positioning}
+Our work uses a four-class problem that includes healthy scans, compares CNN and hybrid CNN/Transformer backbones, and evaluates three transfer strategies for each.
+
+\section{Methodology}
+\subsection{Workflow}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.95\textwidth]{workflow.png}
+\caption{Proposed workflow}\label{fig:flow}
+\end{figure*}
+
+\subsection{Dataset}
+We used the Brain Tumor MRI Dataset \cite{nickparvar}. A four-class dataset was chosen, rather than the binary example dataset of the assignment, to match the multi-class objective. It provides 5,600 training and 1,600 test images. Using file hashes, 171 training images that duplicated a test image or another training image were removed. The remaining 5,429 images were split 80/20, with stratification (seed 42), into training and validation sets.
+\begin{table}[!t]
+\caption{Images per class after duplicate removal}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+Class & Train & Val. & Test & Total\\
+\midrule
+Glioma & 1120 & 280 & 400 & 1800\\
+Meningioma & 1109 & 277 & 400 & 1786\\
+No tumor & 1025 & 256 & 400 & 1681\\
+Pituitary & 1089 & 273 & 400 & 1762\\
+\midrule
+Total & 4343 & 1086 & 1600 & 7029\\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{figure}[!t]\centering
+\includegraphics[width=0.95\linewidth]{samples.png}
+\caption{One training image per class}\label{fig:samples}
+\end{figure}
+
+\subsection{Preprocessing}
+Preprocessing gives all images a consistent input format \cite{litjens}. Images were converted to RGB, resized to $224\times224$ and normalized with the mean and standard deviation associated with each pre-trained model (ImageNet statistics for the scratch CNN).
+
+\subsection{Data Augmentation}
+Augmentation increases training diversity and reduces overfitting \cite{shorten}. The same operations were applied to training images of all models: random horizontal flip, rotation up to $\pm10^{\circ}$ and scaling between 0.9 and 1.1.
+
+\subsection{Models}
+MobileNetV3-Large \cite{mobilenet} is a lightweight network; ResNet50 \cite{resnet} uses residual connections; EfficientNetV2-B0 \cite{effnet} is designed for training efficiency; CoAtNet-1 \cite{coatnet} combines convolution and self-attention. Pre-trained weights come from the timm library. They cover different sizes and design families. The CNN from scratch has five convolution blocks (32, 64, 128, 256, 256 filters) with batch normalization and ReLU, max pooling in the first four, global average pooling, dropout 0.4 and a four-output linear layer.
+
+\textbf{Strategies.} Feature extraction freezes the backbone and trains only the classification head. Partial fine-tuning also updates the last block(s) and head layers. Full fine-tuning unfreezes all layers. Both fine-tuning strategies start from the feature-extraction weights.
+
+\subsection{Training Parameters}
+All experiments used one PyTorch pipeline, the same data split and the Adam optimizer \cite{adam} with cross-entropy loss, batch size 32, mixed precision, dropout 0.3 (0.4 for the scratch CNN) and early stopping on validation loss with patience 8. The learning rate was $10^{-3}$ for the head and the scratch CNN, and $10^{-5}$ for fine-tuning. The maximum number of epochs was 15 (feature extraction), 30 (each fine-tuning) and 45 (scratch CNN). The best strategy of each model was selected by validation loss. Five-fold stratified cross-validation was applied to the model with the lowest validation loss, keeping the test set apart.
+
+\subsection{Evaluation Metrics}
+With $TP$, $FP$, $FN$, $TN$ the true/false positives and negatives of a class \cite{sokolova}:
+\begin{align}
+\text{Accuracy}&=\frac{\text{correct predictions}}{\text{all predictions}}, &
+\text{Precision}&=\frac{TP}{TP+FP},\\
+\text{Recall}&=\frac{TP}{TP+FN}, &
+F_1&=\frac{2PR}{P+R}.
+\end{align}
+Precision, recall and F1-score are macro-averaged. The ROC curve plots the true positive rate against the false positive rate \cite{fawcett}; AUC is computed one-vs-rest and macro-averaged. The confusion matrix counts predictions for each true class.
+
+\section{Results}
+\subsection{Hardware and Software}
+Experiments ran on Kaggle with an NVIDIA Tesla T4 GPU (15.6 GB), 4 CPU cores and 33.7 GB of RAM, using Python 3.13, PyTorch 2.11.0, timm 1.0.30 and scikit-learn 1.6.1.
+
+\subsection{Global Results}
+\begin{table*}[!t]
+\caption{Test results of all experiments (1,600 images)}\label{tab:res}
+\centering
+\begin{tabular}{llcccccrrr}
+\toprule
+Model & Strategy & Acc. & Prec. & Recall & F1 & AUC & Parameters & Time (s) & Ep.\\
+\midrule
+MobileNetV3 & Feature extr. & 84.12 & 84.90 & 84.12 & 83.78 & 0.9569 & 4,207,156 & 274.3 & 15\\
+MobileNetV3 & Partial FT & 92.81 & 93.28 & 92.81 & 92.63 & 0.9847 & 4,207,156 & 545.2 & 30\\
+MobileNetV3 & Full FT & 92.94 & 93.48 & 92.94 & 92.78 & 0.9843 & 4,207,156 & 560.4 & 30\\
+\midrule
+ResNet50 & Feature extr. & 83.31 & 83.36 & 83.31 & 82.88 & 0.9574 & 23,516,228 & 276.4 & 15\\
+ResNet50 & Partial FT & 86.50 & 87.05 & 86.50 & 86.22 & 0.9696 & 23,516,228 & 567.0 & 30\\
+ResNet50 & Full FT & 87.31 & 88.28 & 87.31 & 87.05 & 0.9750 & 23,516,228 & 685.4 & 30\\
+\midrule
+EfficientNetV2 & Feature extr. & 83.69 & 83.73 & 83.69 & 83.32 & 0.9612 & 5,863,828 & 274.6 & 15\\
+EfficientNetV2 & Partial FT & 93.62 & 94.08 & 93.62 & 93.49 & 0.9871 & 5,863,828 & 552.1 & 30\\
+EfficientNetV2 & Full FT & 93.50 & 94.10 & 93.50 & 93.32 & 0.9852 & 5,863,828 & 572.6 & 30\\
+\midrule
+CoAtNet-1 & Feature extr. & 85.25 & 86.45 & 85.25 & 84.67 & 0.9639 & 40,955,578 & 311.5 & 15\\
+CoAtNet-1 & Partial FT & 93.38 & 93.74 & 93.38 & 93.24 & 0.9851 & 40,955,578 & 670.1 & 30\\
+CoAtNet-1 & Full FT & 94.19 & 94.55 & 94.19 & 94.04 & 0.9898 & 40,955,578 & 852.8 & 15\\
+\midrule
+CNN-scratch & From scratch & 77.56 & 77.36 & 77.56 & 76.27 & 0.9285 & 980,260 & 238.7 & 13\\
+\bottomrule
+\end{tabular}
+\end{table*}
+Table~\ref{tab:res} reports accuracy and macro precision, recall and F1 in percent. Full fine-tuning was selected by validation loss for all four pre-trained models (Fig.~\ref{fig:cmp}). Training time covers the listed phase only.
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{compare_Accuracy.png}
+\caption{Test accuracy by model and strategy}\label{fig:cmp}
+\end{figure*}
+
+\subsection{Learning Curves}
+Figures~\ref{fig:cmob}--\ref{fig:ccnn} show training and validation accuracy and loss. Several fine-tuning runs reached the 30-epoch limit and may not have fully converged. The scratch CNN stopped after 13 epochs.
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{curves_MobileNetV3.png}
+\caption{Learning curves: MobileNetV3}\label{fig:cmob}
+\end{figure*}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{curves_ResNet50.png}
+\caption{Learning curves: ResNet50}\label{fig:cres}
+\end{figure*}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{curves_EfficientNetV2.png}
+\caption{Learning curves: EfficientNetV2}\label{fig:ceff}
+\end{figure*}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{curves_CoAtNet-1.png}
+\caption{Learning curves: CoAtNet-1}\label{fig:ccoat}
+\end{figure*}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.4\textwidth]{curves_CNN-scratch.png}
+\caption{Learning curves: CNN-scratch}\label{fig:ccnn}
+\end{figure*}
+
+\subsection{Confusion Matrices}
+Fig.~\ref{fig:conf} shows the selected configurations. Glioma was the hardest class for the pre-trained models: CoAtNet-1 recognized 321 of 400 cases, predicting 40 as meningioma and 36 as no tumor. It classified all pituitary and no-tumor test images correctly. The scratch CNN mostly failed on meningioma (188 of 400).
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.32\textwidth]{confusion_MobileNetV3.png}
+\includegraphics[width=0.32\textwidth]{confusion_ResNet50.png}
+\includegraphics[width=0.32\textwidth]{confusion_EfficientNetV2.png}
+\includegraphics[width=0.32\textwidth]{confusion_CoAtNet-1.png}
+\includegraphics[width=0.32\textwidth]{confusion_CNN-scratch.png}
+\caption{Confusion matrices}\label{fig:conf}
+\end{figure*}
+
+\subsection{ROC Curves and AUC}
+Macro-average ROC curves are compared in Fig.~\ref{fig:rocall}, and per-class curves are given in Fig.~\ref{fig:roc}. CoAtNet-1 had the highest AUC (0.9898).
+\begin{figure}[!t]\centering
+\includegraphics[width=0.9\linewidth]{roc_all_models.png}
+\caption{Macro-average ROC curves}\label{fig:rocall}
+\end{figure}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.32\textwidth]{roc_MobileNetV3.png}
+\includegraphics[width=0.32\textwidth]{roc_ResNet50.png}
+\includegraphics[width=0.32\textwidth]{roc_EfficientNetV2.png}
+\includegraphics[width=0.32\textwidth]{roc_CoAtNet-1.png}
+\includegraphics[width=0.32\textwidth]{roc_CNN-scratch.png}
+\caption{Per-class ROC curves}\label{fig:roc}
+\end{figure*}
+
+\subsection{Cross-Validation}
+Table~\ref{tab:cv} gives the results for CoAtNet-1 with full fine-tuning. The mean accuracy (98.38\%) is higher than the test accuracy (94.19\%). The folds come from the training pool, so this gap suggests that the test images differ from the training images and that cross-validation alone would overestimate performance.
+\begin{table}[!t]
+\caption{Five-fold cross-validation (CoAtNet-1)}\label{tab:cv}
+\centering
+\begin{tabular}{lccccc}
+\toprule
+ & Acc. & Prec. & Recall & F1 & AUC\\
+\midrule
+Fold 1 & 97.70 & 97.74 & 97.72 & 97.73 & 0.9977\\
+Fold 2 & 97.70 & 97.76 & 97.71 & 97.72 & 0.9987\\
+Fold 3 & 99.36 & 99.35 & 99.37 & 99.36 & 0.9997\\
+Fold 4 & 98.16 & 98.16 & 98.18 & 98.17 & 0.9992\\
+Fold 5 & 98.99 & 99.00 & 98.99 & 99.00 & 0.9997\\
+Mean & 98.38 & 98.40 & 98.39 & 98.39 & 0.9990\\
+Std & 0.76 & 0.74 & 0.76 & 0.75 & 0.0008\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Robustness and Inference Time}
+The selected models were tested on perturbed copies of the test set (Table~\ref{tab:rob}, Fig.~\ref{fig:rob}). Gaussian noise had a standard deviation of 15 grey levels.
+\begin{table*}[!t]
+\caption{Test accuracy (\%) under perturbations and inference time}\label{tab:rob}
+\centering
+\begin{tabular}{lcccccccc}
+\toprule
+Model & Clean & Noise & Blur & Darker & Low contr. & Rotation & Mean pert. & ms/image\\
+\midrule
+MobileNetV3 & 92.9 & 23.1 & 75.9 & 91.2 & 92.1 & 90.2 & 74.5 & 6.2\\
+ResNet50 & 87.3 & 26.3 & 47.9 & 80.4 & 85.1 & 85.8 & 65.1 & 6.3\\
+EfficientNetV2 & 93.5 & 23.7 & 63.2 & 92.1 & 92.6 & 91.2 & 72.5 & 9.6\\
+CoAtNet-1 & 94.2 & 25.0 & 82.1 & 92.4 & 93.6 & 93.8 & 77.4 & 16.6\\
+CNN-scratch & 77.6 & 29.9 & 45.0 & 48.1 & 57.2 & 75.8 & 51.2 & 2.1\\
+\bottomrule
+\end{tabular}
+\end{table*}
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.9\textwidth]{robustness.png}
+\caption{Robustness to perturbations}\label{fig:rob}
+\end{figure*}
+
+\subsection{Comparative Analysis}
+\textbf{Most accurate:} CoAtNet-1 (94.19\%), followed by EfficientNetV2 (93.50\%), MobileNetV3 (92.94\%) and ResNet50 (87.31\%).
+
+\textbf{Lightest and fastest:} the scratch CNN (0.98 M parameters, 2.1 ms per image). Among pre-trained models, MobileNetV3 has the fewest parameters (4.2 M) and the fastest inference (6.2 ms).
+
+\textbf{Most robust:} CoAtNet-1 had the highest mean accuracy under perturbations (77.4\%). This does not make it robust to noise: with Gaussian noise every model fell to 23--30\%, close to the 25\% chance level.
+
+\section{Interpretability}
+Grad-CAM \cite{gradcam} highlights the regions that most influence a prediction (Fig.~\ref{fig:cam}). On the meningioma example, MobileNetV3 and ResNet50 focus on the visible mass, whereas the CoAtNet-1 map is diffuse. Several maps of the scratch CNN highlight the skull or areas outside the brain. These four examples are illustrative only: without segmentation masks, the maps are not validated lesion locations.
+\begin{figure*}[!t]\centering
+\includegraphics[width=0.62\textwidth]{gradcam.png}
+\caption{Original images and Grad-CAM maps for each model}\label{fig:cam}
+\end{figure*}
+
+\section{Discussion}
+\subsection{Strengths}
+The best pre-trained model exceeded the scratch CNN by 16.6 accuracy points, showing the value of reusing pre-trained knowledge on a modest dataset. All models shared the same data and training protocol, and duplicate images were removed.
+
+\subsection{Limitations}
+\begin{itemize}
+\item The models are highly sensitive to noise, and no noise augmentation was used.
+\item Some runs reached the maximum number of epochs; hyperparameters were not searched.
+\item The dataset has no patient identifiers, so a patient-level split was impossible; near-duplicate slices may remain.
+\item There is no external validation, and the class balance may not reflect clinical prevalence.
+\item Cross-validation was run for one model only.
+\end{itemize}
+
+\subsection{Perspectives}
+Future work includes noise-aware augmentation, external validation, multimodal learning and smartphone deployment, for which MobileNetV3 is a candidate.
+
+\section{Conclusion}
+We compared three transfer learning strategies on four pre-trained models for four-class brain tumor classification. Full fine-tuning was selected for all of them. CoAtNet-1 achieved the best test accuracy (94.19\%), and MobileNetV3 offered a compact alternative (92.94\%). All fine-tuned models clearly outperformed the CNN trained from scratch, but their sensitivity to noise shows that they are not ready for clinical use.
+
+\FloatBarrier
+\section*{Contributions}
+\begin{table}[h]
+\centering
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Student & Contribution\\
+\midrule
+Meryem Kachani & Model implementation, training and learning curves\\
+Khadija Elbiari & Dataset selection and data preprocessing\\
+Sanae El Allaoui & Grad-CAM interpretability and report writing\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{thebibliography}{99}
+\bibitem{louis} D. N. Louis et al., ``The 2021 WHO classification of tumors of the central nervous system: a summary,'' \emph{Neuro-Oncology}, vol. 23, no. 8, pp. 1231--1251, 2021.
+\bibitem{sung} H. Sung et al., ``Global cancer statistics 2020,'' \emph{CA Cancer J. Clin.}, vol. 71, no. 3, pp. 209--249, 2021.
+\bibitem{ellingson} B. M. Ellingson et al., ``Consensus recommendations for a standardized brain tumor imaging protocol in clinical trials,'' \emph{Neuro-Oncology}, vol. 17, no. 9, pp. 1188--1198, 2015.
+\bibitem{litjens} G. Litjens et al., ``A survey on deep learning in medical image analysis,'' \emph{Med. Image Anal.}, vol. 42, pp. 60--88, 2017.
+\bibitem{mcdonald} R. J. McDonald et al., ``The effects of changes in utilization and technological advancements of cross-sectional imaging on radiologist workload,'' \emph{Acad. Radiol.}, vol. 22, no. 9, pp. 1191--1198, 2015.
+\bibitem{bruno} M. A. Bruno, E. A. Walker, and H. H. Abujudeh, ``Understanding and confronting our mistakes: the epidemiology of error in radiology,'' \emph{RadioGraphics}, vol. 35, no. 6, pp. 1668--1676, 2015.
+\bibitem{menze} B. H. Menze et al., ``The multimodal brain tumor image segmentation benchmark (BRATS),'' \emph{IEEE Trans. Med. Imag.}, vol. 34, no. 10, pp. 1993--2024, 2015.
+\bibitem{imagenet} J. Deng et al., ``ImageNet: a large-scale hierarchical image database,'' in \emph{Proc. CVPR}, 2009, pp. 248--255.
+\bibitem{pan} S. J. Pan and Q. Yang, ``A survey on transfer learning,'' \emph{IEEE Trans. Knowl. Data Eng.}, vol. 22, no. 10, pp. 1345--1359, 2010.
+\bibitem{tajbakhsh} N. Tajbakhsh et al., ``Convolutional neural networks for medical image analysis: full training or fine tuning?'' \emph{IEEE Trans. Med. Imag.}, vol. 35, no. 5, pp. 1299--1312, 2016.
+\bibitem{gradcam} R. R. Selvaraju et al., ``Grad-CAM: visual explanations from deep networks via gradient-based localization,'' in \emph{Proc. ICCV}, 2017, pp. 618--626.
+\bibitem{gordillo} N. Gordillo, E. Montseny, and P. Sobrevilla, ``State of the art survey on MRI brain tumor segmentation,'' \emph{Magn. Reson. Imaging}, vol. 31, no. 8, pp. 1426--1438, 2013.
+\bibitem{cheng} J. Cheng et al., ``Enhanced performance of brain tumor classification via tumor region augmentation and partition,'' \emph{PLoS ONE}, vol. 10, no. 10, e0140381, 2015.
+\bibitem{deepak} S. Deepak and P. M. Ameer, ``Brain tumor classification using deep CNN features via transfer learning,'' \emph{Comput. Biol. Med.}, vol. 111, 103345, 2019.
+\bibitem{swati} Z. N. K. Swati et al., ``Brain tumor classification for MR images using transfer learning and fine-tuning,'' \emph{Comput. Med. Imaging Graph.}, vol. 75, pp. 34--46, 2019.
+\bibitem{badza} M. M. Badza and M. C. Barjaktarovic, ``Classification of brain tumors from MRI images using a convolutional neural network,'' \emph{Appl. Sci.}, vol. 10, no. 6, 1999, 2020.
+\bibitem{rehman} A. Rehman et al., ``A deep learning-based framework for automatic brain tumors classification using transfer learning,'' \emph{Circuits Syst. Signal Process.}, vol. 39, pp. 757--775, 2020.
+\bibitem{nickparvar} M. Nickparvar, ``Brain Tumor MRI Dataset,'' Kaggle, 2021, doi: 10.34740/KAGGLE/DSV/2645886.
+\bibitem{shorten} C. Shorten and T. M. Khoshgoftaar, ``A survey on image data augmentation for deep learning,'' \emph{J. Big Data}, vol. 6, 60, 2019.
+\bibitem{mobilenet} A. Howard et al., ``Searching for MobileNetV3,'' in \emph{Proc. ICCV}, 2019, pp. 1314--1324.
+\bibitem{resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \emph{Proc. CVPR}, 2016, pp. 770--778.
+\bibitem{effnet} M. Tan and Q. Le, ``EfficientNetV2: smaller models and faster training,'' in \emph{Proc. ICML}, 2021.
+\bibitem{coatnet} Z. Dai, H. Liu, Q. V. Le, and M. Tan, ``CoAtNet: marrying convolution and attention for all data sizes,'' in \emph{Proc. NeurIPS}, 2021.
+\bibitem{adam} D. P. Kingma and J. Ba, ``Adam: a method for stochastic optimization,'' in \emph{Proc. ICLR}, 2015.
+\bibitem{sokolova} M. Sokolova and G. Lapalme, ``A systematic analysis of performance measures for classification tasks,'' \emph{Inf. Process. Manag.}, vol. 45, no. 4, pp. 427--437, 2009.
+\bibitem{fawcett} T. Fawcett, ``An introduction to ROC analysis,'' \emph{Pattern Recognit. Lett.}, vol. 27, no. 8, pp. 861--874, 2006.
+\end{thebibliography}
+\end{document}

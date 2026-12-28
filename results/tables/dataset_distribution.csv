@@ -1,0 +1,5 @@
+,Train,Validation,Test,Total
+glioma,1120,280,400,1800
+meningioma,1109,277,400,1786
+notumor,1025,256,400,1681
+pituitary,1089,273,400,1762
